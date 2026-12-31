@@ -1,0 +1,109 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function me() {
+      return get(/databases/$(database)/documents/utilisateurs/$(request.auth.uid)).data;
+    }
+    function a(roles) { return request.auth != null && me().role in roles; }
+    function maClasse() {
+      return me().role == 'parent'
+        ? get(/databases/$(database)/documents/eleves/$(me().enfantId)).data.get('classeId', '')
+        : me().get('classeId', '');
+    }
+    function monSuivi(data) {
+      return request.auth != null && (data.eleveId == request.auth.uid
+        || (me().role == 'parent' && data.eleveId == me().enfantId));
+    }
+
+    match /utilisateurs/{uid} {
+      allow read: if request.auth != null && (request.auth.uid == uid
+        || resource.data.role in ['professeur', 'vie_scolaire', 'admin']
+        || a(['professeur', 'vie_scolaire', 'admin']));
+      allow write: if a(['admin']);
+    }
+    match /eleves/{id} {
+      allow read: if a(['professeur', 'vie_scolaire', 'admin'])
+        || (request.auth != null && (request.auth.uid == id
+        || request.auth.uid in resource.data.parentsIds));
+      allow write: if a(['admin']);
+    }
+    match /notes/{id} {
+      allow read: if request.auth != null && (
+        resource.data.eleveId == request.auth.uid
+        || a(['admin'])
+        || (a(['professeur']) && resource.data.matiereId in me().matieres)
+        || request.auth.uid in get(/databases/$(database)/documents/eleves/$(resource.data.eleveId)).data.parentsIds);
+      allow create: if a(['admin']) || (a(['professeur'])
+        && request.resource.data.matiereId in me().matieres
+        && request.resource.data.professeurId == request.auth.uid
+        && request.resource.data.valeur is number
+        && request.resource.data.valeur >= 0
+        && request.resource.data.valeur <= 20
+        && request.resource.data.coefficient is number
+        && request.resource.data.coefficient > 0
+        && request.resource.data.typeEvaluation in ['devoir', 'controle', 'examen', 'oral', 'tp']
+        && request.resource.data.commentaire is string);
+      allow update, delete: if a(['admin']);
+    }
+    match /classes/{id} {
+      allow read: if a(['eleve', 'parent', 'professeur', 'vie_scolaire', 'admin']);
+      allow write: if a(['admin']);
+    }
+    match /matieres/{id} {
+      allow read: if a(['eleve', 'parent', 'professeur', 'vie_scolaire', 'admin']);
+      allow write: if a(['admin']);
+    }
+    match /periodes/{id} {
+      allow read: if a(['eleve', 'parent', 'professeur', 'vie_scolaire', 'admin']);
+      allow write: if a(['admin']);
+    }
+    match /evenements/{id} {
+      allow read: if a(['eleve', 'parent', 'professeur', 'vie_scolaire', 'admin']);
+      allow write: if a(['vie_scolaire', 'admin']);
+    }
+    match /annonces/{id} {
+      allow read: if a(['eleve', 'parent', 'professeur', 'vie_scolaire', 'admin']);
+      allow write: if a(['professeur', 'vie_scolaire', 'admin']);
+    }
+    match /devoirs/{id} {
+      allow read: if a(['professeur', 'vie_scolaire', 'admin'])
+        || (request.auth != null && resource.data.classeId == maClasse());
+      allow write: if a(['professeur', 'admin']);
+    }
+    match /cahier_textes/{id} {
+      allow read: if a(['professeur', 'admin'])
+        || (request.auth != null && resource.data.classeId == maClasse());
+      allow write: if a(['professeur', 'admin']);
+    }
+    match /seances/{id} {
+      allow read: if a(['professeur', 'vie_scolaire', 'admin'])
+        || (request.auth != null && resource.data.classeId == maClasse());
+      allow write: if a(['admin']);
+    }
+    match /absences/{id} {
+      allow read: if a(['vie_scolaire', 'admin']) || monSuivi(resource.data);
+      allow write: if a(['vie_scolaire', 'admin']);
+    }
+    match /sanctions/{id} {
+      allow read: if a(['vie_scolaire', 'admin']) || monSuivi(resource.data);
+      allow write: if a(['vie_scolaire', 'admin']);
+    }
+    match /competences/{id} {
+      allow read: if a(['professeur', 'admin']) || monSuivi(resource.data);
+      allow write: if a(['professeur', 'admin']);
+    }
+    match /messages/{id} {
+      allow read: if request.auth != null
+        && request.auth.uid in resource.data.participants;
+      allow create: if request.auth != null
+        && request.resource.data.de == request.auth.uid
+        && request.resource.data.participants.size() == 2
+        && request.resource.data.participants[0] == request.auth.uid
+        && request.resource.data.texte is string
+        && request.resource.data.texte.size() > 0
+        && (a(['professeur', 'vie_scolaire', 'admin'])
+          || get(/databases/$(database)/documents/utilisateurs/$(request.resource.data.participants[1])).data.role
+            in ['professeur', 'vie_scolaire', 'admin']);
+    }
+  }
+}
